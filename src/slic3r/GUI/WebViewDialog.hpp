@@ -28,6 +28,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <mutex>
+
+#include <boost/thread.hpp>
 
 namespace Slic3r {
 
@@ -146,6 +150,12 @@ public:
     void get_4u_staffpick(int seed, int limit, std::function<void(std::string)> callback);
     void OpenModelDetail(std::string id, NetworkAgent *agent);
     void UpdateMakerworldLoginStatus();
+    // Start loading MakerWorld (signing in first when needed), whether the page is shown or not.
+    void StartOnlineNavigation();
+    void OnMakerworldTicket(std::uint64_t flow_id, int ret, const std::string &ticket);
+    // Load MakerWorld in the hidden webview once startup is over, so that it is
+    // already there when the user opens the "Online Models" page.
+    void PreloadOnlinePage();
     void SetMakerworldPageLoginStatus(bool login, wxString ticket = "");
     void get_wiki_search_result(std::string keyword);
     void get_academy_list();
@@ -193,7 +203,24 @@ private:
     bool        m_makerworld_sso_navigation_pending { false };
     bool        m_makerworld_sso_redirect_completed { false };
     std::uint64_t m_makerworld_sso_flow_id { 0 };
+    // The bind ticket needs a network round trip, so it is requested by a worker thread.
+    boost::thread m_makerworld_ticket_thread;
+    bool        m_makerworld_ticket_pending { false };
+    bool        m_online_loading { false };          // the first MakerWorld navigation is under way
+    bool        m_online_preload_started { false };
+    std::chrono::steady_clock::time_point m_online_loading_started_at;
     std::chrono::steady_clock::time_point m_makerworld_sso_navigation_started_at;
+    // The replies of HTTP requests arrive on other threads, possibly after the panel was destroyed.
+    struct ReplyGuard { std::recursive_mutex mutex; bool alive { true }; };
+    std::shared_ptr<ReplyGuard> m_reply_guard { std::make_shared<ReplyGuard>() };
+    template<class F> auto guard_reply(F reply) const
+    {
+        return [guard = m_reply_guard, reply = std::move(reply)](auto &&...args) {
+            std::lock_guard<std::recursive_mutex> lock(guard->mutex);
+            if (guard->alive)
+                reply(std::forward<decltype(args)>(args)...);
+        };
+    }
     bool m_isPerformingBack = false;
     bool m_online_history_cleared { false };
     bool m_makerlab_history_cleared { false };

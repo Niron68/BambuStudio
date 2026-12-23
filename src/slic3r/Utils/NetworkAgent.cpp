@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <mutex>
 #if defined(_MSC_VER) || defined(_WIN32)
 #include <Windows.h>
 #else
@@ -596,6 +597,9 @@ HMODULE NetworkAgent::get_bambu_source_entry()
 void* NetworkAgent::get_bambu_source_entry()
 #endif
 {
+    // May be called by the UI while GUI_App preloads the plugin on a worker thread.
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
     if ((source_module) || (!networking_module))
         return source_module;
 

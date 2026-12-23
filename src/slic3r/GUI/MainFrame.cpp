@@ -1493,6 +1493,7 @@ void MainFrame::init_tabpanel()
         if (wxGetApp().preset_bundle &&
             wxGetApp().preset_bundle->printers.get_edited_preset().is_bbl_vendor_preset(wxGetApp().preset_bundle) &&
             new_sel == tpMonitor) {
+            wxGetApp().ensure_network_ready();
             if (!wxGetApp().getAgent()) {
                 e.Veto();
                 BOOST_LOG_TRIVIAL(info) << boost::format("skipped tab switch from %1% to %2%, lack of network plugins") %

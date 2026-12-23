@@ -290,6 +290,13 @@ private:
     bool            m_home_gl_slow_bootup{ false };
     bool            m_home_gl_init_ran{ false };
     wxTimer         m_home_gl_timer;
+public:
+    // The deferred GL initialization is the last heavy step of the startup.
+    bool            is_startup_finished() const { return m_post_initialized && (m_home_gl_init_ran || m_home_gl_wait == HomeGlWait::Idle) && !m_network_loading; }
+    bool            is_network_loading() const { return m_network_loading; }
+    // For the actions which cannot do without the agent: wait for the plugin when it is still loading.
+    void            ensure_network_ready();
+private:
     void            begin_home_gl_wait(bool slow_bootup);
     void            on_home_shell_painted();
     void            on_home_gl_timer(wxTimerEvent& evt);
@@ -412,6 +419,12 @@ private:
 #endif
 
     boost::thread    m_check_cert_thread;
+    boost::thread    m_network_preload_thread;
+    std::atomic<bool> m_network_preload_ready{ false }; // the worker is done
+    bool             m_network_loading{ false };        // loaded in the background, not attached yet
+    bool             m_post_init_finished{ false };
+    int              m_network_preload_result{ -1 };    // of NetworkAgent::initialize_network_module()
+    NetworkAgent*    m_network_preload_agent{ nullptr };
     boost::thread    m_minors_decisions_thread;
     std::atomic<MinorDecision> m_remote_control_minor_decision{MinorDecision::Allow};
     std::atomic<UepFamilyGate> m_uep_family_gate{UepFamilyGate::Free};
@@ -925,6 +938,12 @@ private:
     bool            on_init_inner();
     void            copy_network_if_available();
     bool            on_init_network(bool try_backup = false);
+    // Loading the network plugin and creating its agent takes several seconds of CPU
+    // time. Do it on a worker thread, and attach the agent once the main window is up.
+    void            start_network_preload();
+    void            attach_preloaded_network();
+    // The part of post_init() which depends on the network agent.
+    void            post_init_network();
     void            init_networking_callbacks();
     void            init_app_config();
     void            remove_old_networking_plugins();

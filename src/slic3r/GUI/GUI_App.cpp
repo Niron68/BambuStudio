@@ -1214,6 +1214,7 @@ void GUI_App::begin_home_gl_wait(bool slow_bootup)
     }
     if (web->is_home_shell_painted()) {
         perf_mark("startup.post_init.home_painted");
+        start_network_preload();
         m_home_gl_wait = HomeGlWait::WaitPresent;
         m_home_gl_timer.StartOnce(kHomeShellPresentDelayMs);
         return;
@@ -1229,6 +1230,7 @@ void GUI_App::on_home_shell_painted()
     if (m_home_gl_timer.IsRunning())
         m_home_gl_timer.Stop();
     perf_mark("startup.post_init.home_painted");
+    start_network_preload();
     m_home_gl_wait = HomeGlWait::WaitPresent;
     m_home_gl_timer.StartOnce(kHomeShellPresentDelayMs);
 }
@@ -1251,6 +1253,7 @@ void GUI_App::run_deferred_gl_init()
     if (m_home_gl_init_ran || is_closing())
         return;
     m_home_gl_init_ran = true;
+    start_network_preload();
     if (m_home_gl_timer.IsRunning())
         m_home_gl_timer.Stop();
     m_home_gl_wait = HomeGlWait::Done;
@@ -1324,23 +1327,18 @@ void GUI_App::run_deferred_gl_init()
     perf_mark("startup.post_init.gl_deferred_done");
 }
 
+static bool is_networking_version_matching(const std::string &network_ver)
+{
+    const std::string studio_ver = SLIC3R_VERSION;
+    return network_ver.length() >= 8 && network_ver.substr(0, 8) == studio_ver.substr(0, 8);
+}
+
 void GUI_App::post_init()
 {
     PERF_TRACE("startup.post_init");
     assert(initialized());
     if (! this->initialized())
         throw Slic3r::RuntimeError("Calling post_init() while not yet initialized");
-
-    if (app_config->get("sync_user_preset") == "true") {
-        if (m_agent) { start_sync_user_preset(); }
-        BOOST_LOG_TRIVIAL(info) << "sync_user_preset: true";
-    } else {
-        BOOST_LOG_TRIVIAL(info) << "sync_user_preset: false";
-    }
-
-
-
-    wxGetApp().report_consent_common(app_config->get("firstguide", "privacyuse") == "true"? true : false, "studio_improvement_policy_enable", "StudioImprovementPolicy");
 
     /*request helio config*/
     if (app_config->get("helio_enable") == "true") {
@@ -1442,6 +1440,8 @@ void GUI_App::post_init()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", end load_gl_resources (GL deferred)";
     } else {
         plater_->trigger_restore_project(1);
+        // Started with a file: there is no home page to wait for.
+        start_network_preload();
     }
     //#endif
 
@@ -1516,6 +1516,67 @@ void GUI_App::post_init()
         }
     }*/
 
+    // remove old log files over LOG_FILES_MAX_NUM
+    std::string log_addr = data_dir();
+    if (!log_addr.empty()) {
+        auto log_folder = boost::filesystem::path(log_addr) / "log";
+        if (boost::filesystem::exists(log_folder)) {
+           std::vector<std::pair<time_t, std::string>> files_vec;
+           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+               auto temp_path = it.path();
+               try {
+                   if (it.status().type() == boost::filesystem::regular_file) {
+                       std::time_t lw_t = boost::filesystem::last_write_time(temp_path) ;
+                       files_vec.push_back({ lw_t, temp_path.filename().string() });
+                   }
+               } catch (const std::exception &) {
+               }
+           }
+           std::sort(files_vec.begin(), files_vec.end(), [](
+               std::pair<time_t, std::string> &a, std::pair<time_t, std::string> &b) {
+               return a.first > b.first;
+           });
+
+           while (files_vec.size() > LOG_FILES_MAX_NUM) {
+               auto full_path = log_folder / boost::filesystem::path(files_vec[files_vec.size() - 1].second);
+               BOOST_LOG_TRIVIAL(info) << "delete log file over " << LOG_FILES_MAX_NUM << ", filename: "<< files_vec[files_vec.size() - 1].second;
+               try {
+                   boost::filesystem::remove(full_path);
+               }
+               catch (const std::exception& ex) {
+                   BOOST_LOG_TRIVIAL(error) << "failed to delete log file: "<< files_vec[files_vec.size() - 1].second << ". Error: " << ex.what();
+               }
+               files_vec.pop_back();
+           }
+        }
+    }
+    BOOST_LOG_TRIVIAL(info) << "finished post_init";
+    perf_mark("startup.post_init done");
+#ifdef _WIN32
+    // Sets window property to mainframe so other instances can indentify it.
+    OtherInstanceMessageHandler::init_windows_properties(mainframe, m_instance_hash_int);
+#endif //WIN32
+
+    m_post_init_finished = true;
+    if (!m_network_loading)
+        post_init_network();
+    else if (m_network_preload_ready)
+        CallAfter([this] { attach_preloaded_network(); });
+}
+
+void GUI_App::post_init_network()
+{
+    if (app_config->get("sync_user_preset") == "true") {
+        if (m_agent) { start_sync_user_preset(); }
+        BOOST_LOG_TRIVIAL(info) << "sync_user_preset: true";
+    } else {
+        BOOST_LOG_TRIVIAL(info) << "sync_user_preset: false";
+    }
+
+
+
+    wxGetApp().report_consent_common(app_config->get("firstguide", "privacyuse") == "true"? true : false, "studio_improvement_policy_enable", "StudioImprovementPolicy");
+
     if (m_networking_need_update) {
         //updating networking
         int ret = updating_bambu_networking();
@@ -1588,47 +1649,75 @@ void GUI_App::post_init()
     CallAfter([this] {
             mainframe->refresh_plugin_tips();
         });
+}
 
-    // remove old log files over LOG_FILES_MAX_NUM
-    std::string log_addr = data_dir();
-    if (!log_addr.empty()) {
-        auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
-           std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
-               auto temp_path = it.path();
-               try {
-                   if (it.status().type() == boost::filesystem::regular_file) {
-                       std::time_t lw_t = boost::filesystem::last_write_time(temp_path) ;
-                       files_vec.push_back({ lw_t, temp_path.filename().string() });
-                   }
-               } catch (const std::exception &) {
-               }
-           }
-           std::sort(files_vec.begin(), files_vec.end(), [](
-               std::pair<time_t, std::string> &a, std::pair<time_t, std::string> &b) {
-               return a.first > b.first;
-           });
+// Called once the home page is painted (or skipped). Not earlier: loading the plugin holds the lock
+// of the dynamic loader for more than a second, and everything that loads a library meanwhile
+// (GTK modules, the OpenGL driver, WebKit) waits for it.
+void GUI_App::start_network_preload()
+{
+    if (!m_network_loading || m_network_preload_thread.joinable() || m_network_preload_ready)
+        return;
 
-           while (files_vec.size() > LOG_FILES_MAX_NUM) {
-               auto full_path = log_folder / boost::filesystem::path(files_vec[files_vec.size() - 1].second);
-               BOOST_LOG_TRIVIAL(info) << "delete log file over " << LOG_FILES_MAX_NUM << ", filename: "<< files_vec[files_vec.size() - 1].second;
-               try {
-                   boost::filesystem::remove(full_path);
-               }
-               catch (const std::exception& ex) {
-                   BOOST_LOG_TRIVIAL(error) << "failed to delete log file: "<< files_vec[files_vec.size() - 1].second << ". Error: " << ex.what();
-               }
-               files_vec.pop_back();
-           }
-        }
+    const bool validate_cert = !app_config->get_bool("ignore_module_cert");
+    m_network_preload_thread = Slic3r::create_thread([this, validate_cert] {
+        PERF_TRACE("startup.preload_network");
+        m_network_preload_result = NetworkAgent::initialize_network_module(false, validate_cert);
+        // Same conditions as in on_init_network(), which evaluates them again when attaching the agent.
+        if (m_network_preload_result == 0 && is_networking_version_matching(NetworkAgent::get_version()) &&
+            NetworkAgent::get_bambu_source_entry())
+            m_network_preload_agent = new NetworkAgent(data_dir());
+        m_network_preload_ready = true;
+        // Dropped when it is dispatched by a nested event loop during the startup,
+        // post_init() attaches the agent then.
+        CallAfter([this] { attach_preloaded_network(); });
+    });
+}
+
+void GUI_App::ensure_network_ready()
+{
+    if (!m_network_loading || !m_post_init_finished)
+        return;
+    wxBusyCursor busy;
+    start_network_preload();
+    if (m_network_preload_thread.joinable())
+        m_network_preload_thread.join();
+    attach_preloaded_network();
+}
+
+void GUI_App::attach_preloaded_network()
+{
+    if (!m_network_loading || !m_network_preload_ready || !m_post_init_finished || is_closing())
+        return;
+
+    PERF_TRACE("startup.attach_network");
+    if (m_network_preload_thread.joinable())
+        m_network_preload_thread.join();
+    on_init_network();
+    m_network_loading = false;
+    StaticBambuLib::reset();
+
+    // The presets were loaded for the user of the previous session.
+    const bool        login = m_agent && m_agent->is_user_login();
+    const std::string user  = login ? m_agent->get_user_id() : std::string();
+    if (user != app_config->get("preset_folder")) {
+        BOOST_LOG_TRIVIAL(info) << "the user changed since the last session, reload the user presets";
+        preset_bundle->remove_users_preset(*app_config);
+        enable_user_preset_folder(login);
+        preset_bundle->load_user_presets(login ? user : std::string(DEFAULT_USER_FOLDER_NAME), ForwardCompatibilitySubstitutionRule::Enable);
+        mainframe->update_side_preset_ui();
     }
-    BOOST_LOG_TRIVIAL(info) << "finished post_init";
-    perf_mark("startup.post_init done");
-#ifdef _WIN32
-    // Sets window property to mainframe so other instances can indentify it.
-    OtherInstanceMessageHandler::init_windows_properties(mainframe, m_instance_hash_int);
-#endif //WIN32
+
+    // Replay what the idle handler could not tell the agent.
+    if (m_agent && !m_studio_active)
+        m_agent->stop_subscribe("app");
+
+    post_init_network();
+
+    if (m_agent && mainframe->m_webview) {
+        mainframe->m_webview->SendDesignStaffpick(app_config->get("staff_pick_switch") == "true" && has_model_mall());
+        mainframe->m_webview->SendMakerlabList();
+    }
 }
 
 wxDEFINE_EVENT(EVT_ENTER_FORCE_UPGRADE, wxCommandEvent);
@@ -2226,22 +2315,15 @@ bool GUI_App::check_networking_version()
     if (!network_ver.empty()) {
         BOOST_LOG_TRIVIAL(info) << "get_network_agent_version=" << network_ver;
     }
-    std::string studio_ver = SLIC3R_VERSION;
-    if (network_ver.length() >= 8) {
-        if (network_ver.substr(0,8) == studio_ver.substr(0,8)) {
-            m_networking_compatible = true;
-            return true;
-        }
-    }
-
-    m_networking_compatible = false;
-    return false;
+    m_networking_compatible = is_networking_version_matching(network_ver);
+    return m_networking_compatible;
 }
 
 bool GUI_App::is_compatibility_version()
 {
     BOOST_LOG_TRIVIAL(info) << boost::format("m_networking_compatible=%1%")%m_networking_compatible;
-    return m_networking_compatible;
+    // Do not offer to install the plugin while it is still loading.
+    return m_networking_compatible || m_network_loading;
 }
 
 void GUI_App::cancel_networking_install()
@@ -2573,6 +2655,9 @@ void GUI_App::init_networking_callbacks()
 GUI_App::~GUI_App()
 {
     BOOST_LOG_TRIVIAL(info) << boost::format("enter");
+    // OnExit() is not called when the initialization failed.
+    if (m_network_preload_thread.joinable())
+        m_network_preload_thread.join();
     if (app_config != nullptr) {
         BOOST_LOG_TRIVIAL(info) << boost::format("destroy app_config");
         delete app_config;
@@ -3144,6 +3229,15 @@ int GUI_App::OnExit()
     if (app_config && app_config->dirty())
         app_config->save();
 
+    // Closed before the network plugin was attached: it is still loading, or its agent was never
+    // started. The plugin crashes when such an agent is destroyed, and also when the process
+    // unwinds normally without destroying it. Everything is saved, so just end the process.
+    if (m_network_preload_thread.joinable()) {
+        BOOST_LOG_TRIVIAL(info) << "exit before the network plugin was attached";
+        flush_logs();
+        std::_Exit(0);
+    }
+
     return wxApp::OnExit();
 }
 
@@ -3594,6 +3688,10 @@ bool GUI_App::on_init_inner()
         p_ogl_manager->set_advanced_gcode_viewer_enabled(b_advanced_gcode_viewer_enabled);
     }
 
+    copy_network_if_available();
+    // The plugin is loaded by start_network_preload(), once the home page is shown.
+    m_network_loading = app_config->get("async_network_init") != "false";
+
     wxWeakRef<BBLSplashScreen> scrn;
 
     // BBS: ensure the splash screen is torn down on every exit path safely
@@ -3777,11 +3875,23 @@ bool GUI_App::on_init_inner()
 
     {
         PERF_TRACE("startup.init_network");
-        copy_network_if_available();
-        on_init_network();
+        if (m_network_loading) {
+            // attach_preloaded_network() sets the agent later.
+            if (!m_device_manager)
+                m_device_manager = new Slic3r::DeviceManager();
+            m_device_manager->EnableMultiMachine(is_enable_multi_machine());
+            if (!m_user_manager)
+                m_user_manager = new Slic3r::UserManager();
+        } else {
+            on_init_network();
+        }
     }
 
-    if (m_agent && m_agent->is_user_login()) {
+    if (m_network_loading) {
+        // Most likely it is still the user of the previous session.
+        const std::string user = app_config->get("preset_folder");
+        preset_bundle->update_user_presets_directory(user.empty() ? std::string(DEFAULT_USER_FOLDER_NAME) : user);
+    } else if (m_agent && m_agent->is_user_login()) {
         enable_user_preset_folder(true);
     } else {
         enable_user_preset_folder(false);
@@ -4100,7 +4210,10 @@ void GUI_App::copy_network_if_available()
 
 bool GUI_App::on_init_network(bool try_backup)
 {
-    int  load_agent_dll       = Slic3r::NetworkAgent::initialize_network_module(false, !app_config->get_bool("ignore_module_cert"));
+    // Use the result of start_network_preload(), once.
+    NetworkAgent* preloaded_agent = std::exchange(m_network_preload_agent, nullptr);
+    int  load_agent_dll       = m_network_loading ? m_network_preload_result :
+        Slic3r::NetworkAgent::initialize_network_module(false, !app_config->get_bool("ignore_module_cert"));
     bool create_network_agent = false;
 __retry:
     if (!load_agent_dll) {
@@ -4143,7 +4256,7 @@ __retry:
         //std::string data_dir = wxStandardPaths::Get().GetUserDataDir().ToUTF8().data();
         std::string data_directory = data_dir();
 
-        m_agent = new Slic3r::NetworkAgent(data_directory);
+        m_agent = preloaded_agent ? preloaded_agent : new Slic3r::NetworkAgent(data_directory);
 
         if (!m_device_manager)
             m_device_manager = new Slic3r::DeviceManager(m_agent);
@@ -5644,6 +5757,7 @@ std::string GUI_App::handle_web_request(std::string cmd, WebRequestSource source
             }
             else if (command_str.compare("homepage_login_or_register") == 0) {
                 //Check Plugin
+                ensure_network_ready();
                 bool bValid = is_compatibility_version();
                 if (!bValid) {
                     CallAfter([this] { handle_web_request("{\"sequence_id\":1,\"command\":\"homepage_need_networkplugin\"}",
@@ -5865,6 +5979,7 @@ std::string GUI_App::handle_web_request(std::string cmd, WebRequestSource source
                         if (mainframe && mainframe->m_webview) { mainframe->m_webview->OpenOneMakerlab(strUrl); }
                     }else {
                         //Check Plugin
+                        ensure_network_ready();
                         bool bValid = is_compatibility_version();
                         if (!bValid) {
                             CallAfter([this] { handle_web_request("{\"sequence_id\":1,\"command\":\"homepage_need_networkplugin\"}",

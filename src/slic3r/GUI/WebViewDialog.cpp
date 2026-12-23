@@ -6,6 +6,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "libslic3r/PerfTrace.hpp"
+#include "libslic3r/Thread.hpp"
 #include "libslic3r_version.h"
 #include "../Utils/Http.hpp"
 
@@ -393,6 +394,12 @@ WebViewPanel::WebViewPanel(wxWindow *parent)
 
 WebViewPanel::~WebViewPanel()
 {
+    {
+        // From now on the replies of running requests are dropped, see guard_reply().
+        std::lock_guard<std::recursive_mutex> lock(m_reply_guard->mutex);
+        m_reply_guard->alive = false;
+    }
+
     BOOST_LOG_TRIVIAL(trace) << "Start";
     SetEvtHandlerEnabled(false);
 
@@ -403,6 +410,10 @@ WebViewPanel::~WebViewPanel()
         delete m_LoginUpdateTimer;
         m_LoginUpdateTimer = NULL;
     }
+
+    // The worker uses the network agent, which is destroyed after the main frame.
+    if (m_makerworld_ticket_thread.joinable())
+        m_makerworld_ticket_thread.join();
     BOOST_LOG_TRIVIAL(trace) << "End";
 }
 
@@ -431,6 +442,9 @@ void WebViewPanel::ResetWholePage()
     SetMakerworldModelID("");
     m_onlinefirst = false;
     m_online_type.Clear();
+    ++m_makerworld_sso_flow_id; // drop a ticket requested for the previous region
+    m_online_loading         = false;
+    m_online_preload_started = false;
 
     //PrintHistory
     SetPrintHistoryTaskID(0);
@@ -702,6 +716,11 @@ void WebViewPanel::OnFreshLoginStatus(wxTimerEvent &event)
         m_makerworld_sso_navigation_pending = false;
     }
 
+    // Do not let a navigation that never reported back block the next attempt.
+    if (m_online_loading && !m_makerworld_ticket_pending &&
+        std::chrono::steady_clock::now() - m_online_loading_started_at > std::chrono::seconds(15))
+        m_online_loading = false;
+
     auto mainframe = Slic3r::GUI::wxGetApp().mainframe;
     if (mainframe && mainframe->m_webview == this)
         Slic3r::GUI::wxGetApp().get_login_info();
@@ -714,8 +733,10 @@ void WebViewPanel::OnFreshLoginStatus(wxTimerEvent &event)
         {
             m_loginstatus = 1;
 
-            if (m_onlinefirst)
+            if (m_onlinefirst || m_online_loading)
             {
+                if (!m_onlinefirst && m_online_LastUrl.empty())
+                    SetMakerworldModelID("");
                 UpdateMakerworldLoginStatus();
             }
 
@@ -735,8 +756,11 @@ void WebViewPanel::OnFreshLoginStatus(wxTimerEvent &event)
         if (m_loginstatus != 0) {
             m_loginstatus = 0;
 
-            if (m_onlinefirst)
+            if (m_onlinefirst || m_online_loading) {
+                if (!m_onlinefirst && m_online_LastUrl.empty())
+                    SetMakerworldModelID("");
                 SetMakerworldPageLoginStatus(false);
+            }
 
             if (m_MakerLabFirst) {
                 SetMakerlabUrl("");
@@ -746,6 +770,8 @@ void WebViewPanel::OnFreshLoginStatus(wxTimerEvent &event)
 
         if (m_TaskInfo != "" && m_browser) ShowUserPrintTask(false);
     }
+
+    PreloadOnlinePage();
 
     // Re-fetch the home-page content whose cloud request failed earlier, typically
     // because Studio was started with no network: without this the menus stay
@@ -961,7 +987,7 @@ void WebViewPanel::get_wiki_search_result(std::string keyword)
 
     http.header("Content-Type", "application/json");
     http.set_post_body(json_body);
-    http.on_complete([this](std::string body, unsigned status) {
+    http.on_complete(guard_reply([this](std::string body, unsigned status) {
         CallAfter([this, body]() {
             json j = json::parse(body);
             if (j.contains("data")) {
@@ -971,7 +997,7 @@ void WebViewPanel::get_wiki_search_result(std::string keyword)
                 return;
             }
         });
-    }).on_error([this](std::string body, std::string error, unsigned int status) {
+    })).on_error([this](std::string body, std::string error, unsigned int status) {
             BOOST_LOG_TRIVIAL(error) << "get wiki search result error" << body;
     }).perform();
 }
@@ -982,7 +1008,7 @@ void WebViewPanel::get_academy_list()
     std::string url = wxGetApp().get_http_url(wxGetApp().app_config->get_country_code(), query_params);
     Http http = Http::get(url);
     http.header("accept", "application/json")
-        .on_complete([this](std::string body, unsigned status) {
+        .on_complete(guard_reply([this](std::string body, unsigned status) {
             if (status != 200) {
                 BOOST_LOG_TRIVIAL(error) << "get academy list failed, status: " << status;
                 return;
@@ -1003,7 +1029,7 @@ void WebViewPanel::get_academy_list()
                     BOOST_LOG_TRIVIAL(error) << "parse academy list failed: " << e.what();
                 }
             });
-        })
+        }))
         .on_error([](std::string body, std::string error, unsigned status) {
             BOOST_LOG_TRIVIAL(error) << "get academy list error, status: " << status
                                      << ", err: " << error << ", body: " << body;
@@ -1109,6 +1135,7 @@ void WebViewPanel::ShowNetpluginTip()
 
 void WebViewPanel::get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback)
 {
+    callback = guard_reply(std::move(callback));
     auto host = wxGetApp().get_http_url(wxGetApp().app_config->get_country_code(), "v1/design-service/design/staffpick");
     std::string url = (boost::format("%1%/?offset=%2%&limit=%3%") % host % offset % limit).str();
 
@@ -1127,6 +1154,7 @@ void WebViewPanel::get_design_staffpick(int offset, int limit, std::function<voi
 
 void WebViewPanel::get_makerlab_list(std::function<void(std::string)> callback)
 {
+    callback = guard_reply(std::move(callback));
     std::string url = wxGetApp().get_http_url(wxGetApp().app_config->get_country_code(), "v1/operation-service/makerlabhomepage");
 
     Http http = Http::get(url);
@@ -1398,13 +1426,41 @@ void WebViewPanel::UpdateMakerworldLoginStatus()
                                  << " cannot request bind ticket because NetworkAgent is unavailable";
         m_makerworld_sso_navigation_pending = false;
         m_makerworld_sso_redirect_completed = false;
+        m_online_loading                    = false;
         return;
     }
 
-    BOOST_LOG_TRIVIAL(info) << "MakerWorld SSO: flow=" << flow_id << " requesting bind ticket";
     m_makerworld_sso_redirect_completed = false;
-    std::string newticket;
-    int ret = agent->request_bind_ticket(&newticket);
+    m_online_loading                    = true;
+    m_online_loading_started_at         = std::chrono::steady_clock::now();
+    // The answer of the running request is stale now (its flow id is outdated),
+    // OnMakerworldTicket() starts over with the current state.
+    if (m_makerworld_ticket_pending)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << "MakerWorld SSO: flow=" << flow_id << " requesting bind ticket";
+    if (m_makerworld_ticket_thread.joinable())
+        m_makerworld_ticket_thread.join(); // already finished, it reported its ticket
+    m_makerworld_ticket_pending = true;
+    // Capturing this is safe: the destructor joins the thread, and wxEvtHandler drops
+    // the events which are still queued.
+    m_makerworld_ticket_thread = Slic3r::create_thread([this, agent, flow_id] {
+        std::string ticket;
+        const int   ret = agent->request_bind_ticket(&ticket);
+        CallAfter([this, flow_id, ret, ticket] { OnMakerworldTicket(flow_id, ret, ticket); });
+    });
+}
+
+void WebViewPanel::OnMakerworldTicket(std::uint64_t flow_id, int ret, const std::string &newticket)
+{
+    m_makerworld_ticket_pending = false;
+    if (flow_id != m_makerworld_sso_flow_id) {
+        // Logged in again while waiting: the ticket belongs to the previous state.
+        if (m_online_loading && wxGetApp().is_user_login())
+            UpdateMakerworldLoginStatus();
+        return;
+    }
+
     if (ret == 0) {
         BOOST_LOG_TRIVIAL(info) << "MakerWorld SSO: flow=" << flow_id
                                 << " bind ticket acquired; starting sign-in navigation";
@@ -1413,9 +1469,35 @@ void WebViewPanel::UpdateMakerworldLoginStatus()
         BOOST_LOG_TRIVIAL(error) << "MakerWorld SSO: flow=" << flow_id << " failed to acquire bind ticket " << KV(log_key::ret, ret);
         m_makerworld_sso_navigation_pending = false;
         m_makerworld_sso_redirect_completed = false;
+        m_online_loading                    = false;
         wxString UrlDisconnect = MakeDisconnectUrl("online");
         m_browserMW->LoadURL(UrlDisconnect);
     }
+}
+
+void WebViewPanel::StartOnlineNavigation()
+{
+    if (m_loginstatus == 1)
+        UpdateMakerworldLoginStatus();
+    else
+        SetMakerworldPageLoginStatus(false);
+}
+
+void WebViewPanel::PreloadOnlinePage()
+{
+    if (m_online_preload_started || m_onlinefirst || m_online_loading || m_browserMW == nullptr)
+        return;
+    // Do not compete with the startup, and wait until the login state is known.
+    if (!wxGetApp().is_startup_finished() || m_loginstatus < 0)
+        return;
+    if (!wxGetApp().has_model_mall() || IsMenuAccessDisabled("online") ||
+        wxGetApp().app_config->get("preload_online_models") == "false")
+        return;
+
+    // Only once: when it fails (e.g. offline), the page is loaded when it is opened.
+    m_online_preload_started = true;
+    BOOST_LOG_TRIVIAL(info) << "Preloading the online models page";
+    StartOnlineNavigation();
 }
 
 
@@ -1423,8 +1505,10 @@ void WebViewPanel::SetMakerworldPageLoginStatus(bool login ,wxString ticket)
 {
     if (m_browserMW == nullptr) return;
 
-    if (!login)
+    if (!login) {
         m_makerworld_sso_redirect_completed = false;
+        ++m_makerworld_sso_flow_id; // a ticket still being requested must not log in again
+    }
 
     wxString mw_currenturl;
     if (m_online_LastUrl != "") {
@@ -1467,6 +1551,10 @@ void WebViewPanel::SetMakerworldPageLoginStatus(bool login ,wxString ticket)
                                     << " navigating to sign-in endpoint; target="
                                     << GetSafeWebUrlForLog(mw_currenturl);
         }
+        if (!m_onlinefirst) {
+            m_online_loading            = true;
+            m_online_loading_started_at = std::chrono::steady_clock::now();
+        }
         m_browserMW->LoadURL(mw_jumpurl);
         m_online_LastUrl = "";
     } else if (login) {
@@ -1478,6 +1566,7 @@ void WebViewPanel::SetMakerworldPageLoginStatus(bool login ,wxString ticket)
 
 
 void WebViewPanel::get_user_mw_4u_config(std::function<void(std::string)> callback) {
+    callback = guard_reply(std::move(callback));
     NetworkAgent *agent = GUI::wxGetApp().getAgent();
     if (agent)
         int ret = agent->get_mw_user_preference(callback);
@@ -1485,6 +1574,7 @@ void WebViewPanel::get_user_mw_4u_config(std::function<void(std::string)> callba
 
 void WebViewPanel::get_4u_staffpick(int seed, int limit, std::function<void(std::string)> callback)
 {
+    callback = guard_reply(std::move(callback));
     NetworkAgent *agent = GUI::wxGetApp().getAgent();
     if (agent)
         int ret = agent->get_mw_user_4ulist(seed,limit,callback);
@@ -1749,7 +1839,12 @@ void WebViewPanel::OnNavigationComplete(wxWebViewEvent& evt)
         }
         std::string TmpNowUrl = current_url.ToStdString();
         std::string mwHost    = wxGetApp().get_model_http_url(wxGetApp().app_config->get_country_code());
-        if (TmpNowUrl.find(mwHost) != std::string::npos) m_onlinefirst = true;
+        if (TmpNowUrl.find(mwHost) != std::string::npos) {
+            if (!m_onlinefirst)
+                perf_mark("webview.online.first_page");
+            m_onlinefirst    = true;
+            m_online_loading = false;
+        }
 
         if (m_contentname == "online") { // conf save
             SetWebviewShow("right", false);
@@ -2257,6 +2352,12 @@ void WebViewPanel::OnError(wxWebViewEvent& evt)
         m_makerworld_sso_navigation_pending = false;
     }
 
+    // A navigation replaced by another one is reported as cancelled.
+    const bool online_first_load_failed = m_browserMW != nullptr && evt.GetId() == m_browserMW->GetId() &&
+        !m_onlinefirst && evt.GetInt() != wxWEBVIEW_NAV_ERR_USER_CANCELLED;
+    if (online_first_load_failed)
+        m_online_loading = false;
+
     if (wxGetApp().get_mode() == comDevelop)
     {
         const wxString error_log_url = (m_browserMW != nullptr && evt.GetId() == m_browserMW->GetId())
@@ -2270,7 +2371,12 @@ void WebViewPanel::OnError(wxWebViewEvent& evt)
 
     if (evt.GetInt() == wxWEBVIEW_NAV_ERR_CONNECTION && evt.GetId() == m_browserMW->GetId())
     {
-        m_online_LastUrl = m_browserMW->GetCurrentURL();
+        // When the first load failed, the current URL is still blank or the one-time
+        // sign-in URL: retry with the start page instead.
+        if (online_first_load_failed)
+            SetMakerworldModelID("");
+        else
+            m_online_LastUrl = m_browserMW->GetCurrentURL();
 
         if (m_contentname == "online")
         {
@@ -2423,11 +2529,10 @@ void WebViewPanel::SwitchWebContent(std::string modelname, int refresh)
     } else if (modelname.compare("online") == 0) {
 
         if (!m_onlinefirst) {
-            if (m_loginstatus == 1) {
-                UpdateMakerworldLoginStatus();
-            } else {
-                SetMakerworldPageLoginStatus(false);
-            }
+            // Let a running (pre)load finish, unless another page was requested since.
+            // A pending ticket request picks up m_online_LastUrl by itself.
+            if (!m_online_loading || (!m_makerworld_ticket_pending && m_online_LastUrl != ""))
+                StartOnlineNavigation();
         } else {
             if (m_online_LastUrl != "") {
                 m_browserMW->LoadURL(m_online_LastUrl);

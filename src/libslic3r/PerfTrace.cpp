@@ -1,6 +1,9 @@
 #include "PerfTrace.hpp"
 #include "libslic3r/Log.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace Slic3r {
 
 namespace {
@@ -18,6 +21,14 @@ long long ms_since_startup()
         .count();
 }
 
+// The log files of release builds are encrypted: BAMBU_STUDIO_PERF=1 prints the timings to stderr as well.
+void perf_print(const std::string &message)
+{
+    static const bool enabled = std::getenv("BAMBU_STUDIO_PERF") != nullptr;
+    if (enabled)
+        std::fprintf(stderr, "[perf] +%lldms %s\n", ms_since_startup(), message.c_str());
+}
+
 } // namespace
 
 void perf_startup_begin(const std::string &label)
@@ -30,6 +41,7 @@ void perf_startup_begin(const std::string &label)
 void perf_mark(const std::string &label)
 {
     BOOST_LOG_TRIVIAL(info) << "[perf] +" << ms_since_startup() << "ms " << label;
+    perf_print(label);
     flush_logs();
 }
 
@@ -49,6 +61,7 @@ PerfTimer::~PerfTimer()
                           .count();
     BOOST_LOG_TRIVIAL(info) << "[perf] +" << ms_since_startup() << "ms " << m_name << " cost " << cost
                             << " ms";
+    perf_print(m_name + " cost " + std::to_string(cost) + " ms");
     flush_logs();
 }
 

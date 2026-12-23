@@ -65,7 +65,7 @@ namespace Slic3r
 
     void DeviceManager::EnableMultiMachine(bool enable)
     {
-        m_agent->enable_multi_machine(enable);
+        if (m_agent) m_agent->enable_multi_machine(enable);
         m_enable_mutil_machine = enable;
     }
 
