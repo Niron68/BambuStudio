@@ -13,6 +13,10 @@
 #include "ReleaseNote.hpp"
 #include "libslic3r/Log.hpp"
 
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
+
 #define TOPBAR_ICON_SIZE  18
 
 using namespace Slic3r;
@@ -719,6 +723,14 @@ void BBLTopbar::OnMouseMotion(wxMouseEvent& event)
 
     if (event.Dragging() && event.LeftIsDown())
     {
+#ifdef __WXGTK__
+        // Let the window manager move the window: Wayland clients can neither know
+        // nor set the position of their windows.
+        ReleaseMouse();
+        const wxPoint origin = ClientToScreen(event.GetPosition());
+        gtk_window_begin_move_drag(GTK_WINDOW(m_frame->GetHandle()), 1, origin.x, origin.y, gtk_get_current_event_time());
+        return;
+#endif
         // leave max state and adjust position
         if (m_frame->IsMaximized()) {
             wxRect rect = m_frame->GetRect();
