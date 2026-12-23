@@ -72,6 +72,37 @@ webkit_web_view_run_javascript_finish                (WebKitWebView             
 WEBKIT_API void
 webkit_javascript_result_unref                       (WebKitJavascriptResult    *js_result);
 #endif
+struct WebKitUserContentManager;
+struct WebKitUserStyleSheet;
+WEBKIT_API WebKitUserContentManager *
+webkit_web_view_get_user_content_manager             (WebKitWebView             *web_view);
+WEBKIT_API WebKitUserStyleSheet *
+webkit_user_style_sheet_new                          (const gchar               *source,
+                                                      int                        injected_frames,
+                                                      int                        level,
+                                                      const gchar * const       *allow_list,
+                                                      const gchar * const       *block_list);
+WEBKIT_API void
+webkit_user_style_sheet_unref                        (WebKitUserStyleSheet      *user_style_sheet);
+WEBKIT_API void
+webkit_user_content_manager_add_style_sheet          (WebKitUserContentManager  *manager,
+                                                      WebKitUserStyleSheet      *stylesheet);
+}
+
+// MakerWorld puts three blurred badges on every model card. WebKitGTK's GPU
+// compositor redraws each of these backdrop blurs on every frame, and with more
+// than a hundred of them a single frame takes seconds. The badges have their own
+// background colour, so drop the blur.
+static void disable_backdrop_blur(wxWebView *webView)
+{
+    auto *native = static_cast<WebKitWebView *>(webView->GetNativeBackend());
+    if (native == nullptr)
+        return;
+    WebKitUserStyleSheet *sheet = webkit_user_style_sheet_new(
+        "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}",
+        0 /* WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES */, 0 /* WEBKIT_USER_STYLE_LEVEL_USER */, nullptr, nullptr);
+    webkit_user_content_manager_add_style_sheet(webkit_web_view_get_user_content_manager(native), sheet);
+    webkit_user_style_sheet_unref(sheet);
 }
 
 static GOnce register_handler_once = G_ONCE_INIT;
@@ -1333,6 +1364,9 @@ wxWebView *WebView::CreateWebView(wxWindow *parent, wxString const &url, wxStrin
             delete webView;
             webView = make_fake_webview(parent, name);
         }
+#if defined __linux__
+        disable_backdrop_blur(webView);
+#endif
         webView->SetUserAgent(wxString::Format("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) BBL-Slicer/v%s (%s) BBL-Language/%s",
                                                SLIC3R_VERSION, Slic3r::GUI::wxGetApp().dark_mode() ? "dark" : "light", language_code.mb_str()));
 #endif

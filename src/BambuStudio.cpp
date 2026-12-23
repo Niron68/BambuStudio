@@ -1743,7 +1743,15 @@ int CLI::run(int argc, char **argv)
     ::setenv("GDK_BACKEND", "x11", /* replace */ true);
 #endif
 
-    ::setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", /* replace */ false);
+    // GPU compositing lets web pages scroll on their own thread instead of waiting
+    // for the page's scripts, which is much smoother on MakerWorld.
+    // Keep it off where it is known to give blank pages (NVIDIA's own driver) and
+    // on X11. WEBKIT_DISABLE_COMPOSITING_MODE=1 in the environment turns it off.
+    const char *gdk_backend = ::getenv("GDK_BACKEND");
+    const bool  on_wayland  = ::getenv("WAYLAND_DISPLAY") != nullptr &&
+                              (gdk_backend == nullptr || strncmp(gdk_backend, "wayland", 7) == 0);
+    if (!on_wayland || ::access("/proc/driver/nvidia/version", F_OK) == 0)
+        ::setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", /* replace */ false);
 
     // Also on Linux, we need to tell Xlib that we will be using threads,
     // lest we crash when we fire up GStreamer.
