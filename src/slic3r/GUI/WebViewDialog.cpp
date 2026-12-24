@@ -2876,6 +2876,7 @@ void WebViewPanel::UpdateOnlineToolbarState()
     auto update_btn_state = [this, &enabled_color, &disabled_color](wxBitmapButton *btn, bool enable, const std::string &icon) {
         if (!btn) return;
         btn->Enable(enable);
+        btn->SetCursor(enable ? wxCursor(wxCURSOR_HAND) : wxNullCursor);
         const int px = m_online_toolbar_icon_px;
         btn->SetBitmap(enable ? create_scaled_bitmap(icon, this, px, false, enabled_color)
                               : create_scaled_bitmap(icon, this, px, false, disabled_color));
@@ -2894,6 +2895,7 @@ void WebViewPanel::UpdateOnlineToolbarState()
             has_url      = !IsBlankWebUrl(url);
         }
         m_online_open_browser_btn->Enable(has_url);
+        m_online_open_browser_btn->SetCursor(has_url ? wxCursor(wxCURSOR_HAND) : wxNullCursor);
     }
 }
 
