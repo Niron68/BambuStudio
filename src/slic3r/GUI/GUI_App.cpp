@@ -129,6 +129,7 @@
 #include "Notebook.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/ProgressDialog.hpp"
+#include "Widgets/Transition.hpp"
 
 //BBS: DailyTip and UserGuide Dialog
 #include "WebDownPluginDlg.hpp"
@@ -3133,6 +3134,9 @@ void GUI_App::UnRegisterMacPowerCallBack()
 
 bool GUI_App::OnInit()
 {
+    if (!app_config->get_bool("ui_animations"))
+        Transition::allow(false);
+
 #ifdef __APPLE__
     RegisterMacPowerCallBack();
 #endif

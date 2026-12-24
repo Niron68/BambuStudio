@@ -1,4 +1,5 @@
 #include "WebViewDialog.hpp"
+#include "Widgets/Transition.hpp"
 #include "WebViewSecurity.hpp"
 
 #include "I18N.hpp"
@@ -2817,9 +2818,11 @@ void WebViewPanel::SetWebviewShow(wxString name, bool show)
         TmpWeb = m_browserWiki;
 
     if (TmpWeb != nullptr) {
-        if (show)
+        if (show) {
+            if (!TmpWeb->IsShown() && IsShownOnScreen())
+                Transition::fade_in(TmpWeb);
             TmpWeb->Show();
-        else
+        } else
             TmpWeb->Hide();
     }
 

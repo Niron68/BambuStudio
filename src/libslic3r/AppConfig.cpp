@@ -445,6 +445,10 @@ void AppConfig::set_defaults()
         set("max_recent_count", "18");
     }
 
+    if (get("ui_animations").empty()) {
+        set_bool("ui_animations", true);
+    }
+
     if (get("staff_pick_switch").empty()) {
         set_bool("staff_pick_switch", true);
     }

@@ -1,0 +1,44 @@
+/* Short transitions, off when the desktop or Preferences asks for no animation */
+@media (prefers-reduced-motion: no-preference)
+{
+	@keyframes AreaIn
+	{
+		from { opacity: 0; transform: translateY(6px); }
+	}
+
+	/* These run each time an area goes from display:none to shown */
+	#MiniRecentFileArea, #HotModelArea, #MakerlabArea, #PrintHistoryArea, #RecentFileArea, #WikiGuideBoard
+	{
+		animation: AreaIn 180ms ease-out;
+	}
+
+	@keyframes PopIn
+	{
+		from { opacity: 0; transform: scale(0.96); }
+	}
+
+	#recnet_context_menu
+	{
+		animation: PopIn 100ms ease-out;
+	}
+
+	.BtnItem, .Menu_Btn, .Right_Title_More, .DropdownFooter, .CT_Item
+	{
+		transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out;
+	}
+
+	.HotModelPiece, .MakerlabItem, .FileItem, .PrintHistoryItem
+	{
+		transition: transform 150ms ease-out;
+	}
+
+	.HotModelPiece:hover, .MakerlabItem:hover, .FileItem:hover, .PrintHistoryItem:hover
+	{
+		transform: translateY(-3px);
+	}
+
+	.Menu_Btn:active, .HotModelPiece:active, .MakerlabItem:active, .FileItem:active, .PrintHistoryItem:active
+	{
+		transform: scale(0.98);
+	}
+}

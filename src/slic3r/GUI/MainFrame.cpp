@@ -1557,10 +1557,12 @@ void MainFrame::init_tabpanel()
         if (panel == m_plater) {
             if (sel == tp3DEditor) {
                 wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_3D));
+                m_plater->get_view3D_canvas3D()->start_fade_in();
                 m_param_panel->OnActivate();
             }
             else if (sel == tpPreview) {
                 wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_PREVIEW));
+                m_plater->get_preview_canvas3D()->start_fade_in();
                 m_param_panel->OnActivate();
             }
         }

@@ -7,6 +7,7 @@
 #include "I18N.hpp"
 #include "UxProgramTermsDialog.hpp"
 #include "Widgets/StateColor.hpp"
+#include "Widgets/Transition.hpp"
 #include "Widgets/WebView.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include <algorithm>
@@ -1045,6 +1046,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             wxGetApp().switch_staff_pick(pbool);
         }
 
+        if (param == "ui_animations")
+            Transition::allow(checkbox->GetValue());
+
         if (param == "show_bed_heat_soak_area") {
             if (wxGetApp().plater())
                 wxGetApp().plater()->on_show_bed_heat_soak_area_changed();
@@ -1532,6 +1536,11 @@ wxWindow *PreferencesDialog::create_general_tab()
     sizer->Add(wrap_option_row(scrolled, item_auto_flush), flags);
 #ifdef _WIN32
     sizer->Add(wrap_option_row(scrolled, item_darkmode), flags);
+#endif
+#ifdef __WXGTK__
+    auto item_animations = create_item_checkbox(_L("Animations"), scrolled, _L("Short transitions when switching pages and using buttons. They also follow the desktop's animation setting."), 50,
+                                                "ui_animations");
+    sizer->Add(wrap_option_row(scrolled, item_animations), flags);
 #endif
     sizer->Add(wrap_option_row(scrolled, item_single_instance), flags);
     sizer->Add(wrap_option_row(scrolled, item_fila_manager), flags);

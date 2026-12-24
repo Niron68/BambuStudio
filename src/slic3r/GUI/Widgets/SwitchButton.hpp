@@ -35,6 +35,8 @@ public:
 
 private:
 	void update();
+	// Blend from the previous picture after a click
+	void animate_toggle();
 
 private:
 	ScalableBitmap m_on;

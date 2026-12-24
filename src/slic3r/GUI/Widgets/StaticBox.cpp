@@ -207,12 +207,12 @@ void StaticBox::doRender(wxDC& dc)
                     rc.y += d;
                     rc.height -= d;
                 }
-                dc.SetPen(wxPen(border_color.colorForStates(states), border_width, border_style));
+                dc.SetPen(wxPen(shown_border_color(this, border_color.colorForStates(states)), border_width, border_style));
             } else {
-                dc.SetPen(wxPen(background_color.colorForStates(states)));
+                dc.SetPen(wxPen(shown_background_color(this, background_color.colorForStates(states))));
             }
             if (background_color.count() > 0)
-                dc.SetBrush(wxBrush(background_color.colorForStates(states)));
+                dc.SetBrush(wxBrush(shown_background_color(this, background_color.colorForStates(states))));
             else
                 dc.SetBrush(wxBrush(GetBackgroundColour()));
             if (radius == 0) {

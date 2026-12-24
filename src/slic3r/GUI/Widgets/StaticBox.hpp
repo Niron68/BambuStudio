@@ -3,6 +3,7 @@
 
 #include "../wxExtensions.hpp"
 #include "StateHandler.hpp"
+#include "Transition.hpp"
 
 #include <wx/window.h>
 
@@ -72,6 +73,8 @@ protected:
     StateColor   border_color;
     StateColor   background_color;
     StateColor   background_color2;
+    Transition::Colour shown_border_color;
+    Transition::Colour shown_background_color;
     ScalableBitmap badge;
     std::string    badge_icon_name = "badge";
 

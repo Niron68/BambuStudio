@@ -14,6 +14,7 @@ class Button : public StaticBox
     ScalableBitmap inactive_icon;
 
     StateColor   text_color;
+    Transition::Colour shown_text_color;
 
     bool pressedDown = false;
     bool m_selected  = true;

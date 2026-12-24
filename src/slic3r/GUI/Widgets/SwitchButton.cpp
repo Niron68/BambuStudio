@@ -1,6 +1,7 @@
 #include "SwitchButton.hpp"
 #include "Label.hpp"
 #include "StaticBox.hpp"
+#include "Transition.hpp"
 
 #include "../wxExtensions.hpp"
 #include "../Utils/MacDarkMode.hpp"
@@ -24,7 +25,7 @@ SwitchButton::SwitchButton(wxWindow* parent, wxWindowID id)
     , thumb_color(std::pair{0x00AE42, (int) StateColor::Checked}, std::pair{0xD9D9D9, (int) StateColor::Normal})
 {
 	SetBackgroundColour(StaticBox::GetParentBackgroundColor(parent));
-	Bind(wxEVT_TOGGLEBUTTON, [this](auto& e) { update(); e.Skip(); });
+	Bind(wxEVT_TOGGLEBUTTON, [this](auto& e) { animate_toggle(); e.Skip(); });
 	SetFont(Label::Body_12);
 	Rescale();
 }
@@ -177,6 +178,32 @@ void SwitchButton::Rescale()
 void SwitchButton::update()
 {
 	SetBitmap((GetValue() ? m_on : m_off).bmp());
+}
+
+void SwitchButton::animate_toggle()
+{
+    const wxImage from = (GetValue() ? m_off : m_on).bmp().ConvertToImage();
+    const wxImage to   = (GetValue() ? m_on : m_off).bmp().ConvertToImage();
+    if (!Transition::enabled() || !from.IsOk() || !to.IsOk() || from.GetSize() != to.GetSize() || !from.HasAlpha() || !to.HasAlpha()) {
+        update();
+        return;
+    }
+    Transition::animate(this, "bbl-toggle", Transition::WidgetMs, [this, from, to](double t) {
+        if (t >= 1.) {
+            update();
+            return;
+        }
+        const double k     = Transition::ease_out(t);
+        wxImage      image = to.Copy();
+        auto         blend = [k](unsigned char *out, const unsigned char *a, const unsigned char *b, size_t n) {
+            for (size_t i = 0; i < n; ++i)
+                out[i] = static_cast<unsigned char>(a[i] + (b[i] - a[i]) * k + .5);
+        };
+        const size_t pixels = size_t(image.GetWidth()) * image.GetHeight();
+        blend(image.GetData(), from.GetData(), to.GetData(), pixels * 3);
+        blend(image.GetAlpha(), from.GetAlpha(), to.GetAlpha(), pixels);
+        SetBitmap(wxBitmap(image));
+    });
 }
 
 SwitchBoard::SwitchBoard(wxWindow *parent, wxString leftL, wxString right, wxSize size)

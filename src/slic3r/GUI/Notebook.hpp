@@ -6,6 +6,8 @@
 #include <wx/bookctrl.h>
 #include <wx/sizer.h>
 
+#include "Widgets/Transition.hpp"
+
 class ModeSizer;
 class ScalableButton;
 class Button;
@@ -391,9 +393,11 @@ protected:
 
     virtual void DoShowPage(wxWindow * page, bool show) override
     {
-        if (show)
+        if (show) {
+            if (!page->IsShown() && IsShownOnScreen())
+                Transition::fade_in(page);
             page->ShowWithEffect(m_showEffect, m_showTimeout);
-        else
+        } else
             page->HideWithEffect(m_hideEffect, m_hideTimeout);
     }
 

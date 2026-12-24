@@ -651,6 +651,10 @@ private:
     // when true renders an extra frame by not resetting m_dirty to false
     // see request_extra_frame()
     bool m_extra_frame_requested;
+    enum class FadeIn { None, Requested, Running };
+    FadeIn m_fade_in{FadeIn::None};
+    std::chrono::steady_clock::time_point m_fade_in_start;
+    void _render_fade_in();
     bool m_event_handlers_bound{ false };
 
 
@@ -1296,6 +1300,8 @@ public:
     void msw_rescale();
 
     void request_extra_frame() { m_extra_frame_requested = true; }
+    // Fade the view in from its background, after switching to it
+    void start_fade_in();
 
     void schedule_extra_frame(int miliseconds);
 

@@ -213,9 +213,9 @@ void SideButton::dorender(wxDC& dc, wxDC& text_dc)
     dc.DrawRectangle(0, 0, size.x, size.y);
 
     int states = state_handler.states();
-    dc.SetBrush(wxBrush(background_color.colorForStates(states)));
+    dc.SetBrush(wxBrush(shown_background_color(this, background_color.colorForStates(states))));
 
-    dc.SetPen(wxPen(border_color.colorForStates(states)));
+    dc.SetPen(wxPen(shown_border_color(this, border_color.colorForStates(states))));
     int pen_width = dc.GetPen().GetWidth();
 
 
@@ -298,7 +298,7 @@ void SideButton::dorender(wxDC& dc, wxDC& text_dc)
         pt.y -= FromDIP(1);
 #endif
         text_dc.SetFont(GetFont());
-        text_dc.SetTextForeground(text_color.colorForStates(states));
+        text_dc.SetTextForeground(shown_text_color(this, text_color.colorForStates(states)));
         text_dc.DrawText(text, pt);
     }
 }

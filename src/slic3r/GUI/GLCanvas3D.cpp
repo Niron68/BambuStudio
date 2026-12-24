@@ -1,5 +1,6 @@
 #include "libslic3r/libslic3r.h"
 #include "GLCanvas3D.hpp"
+#include "Widgets/Transition.hpp"
 #include "WipeTowerPlacement.hpp"
 #include "Overview/AssemblyStepsUtils.hpp"
 #include "Overview/OverviewUtils.hpp"
@@ -3349,6 +3350,7 @@ void GLCanvas3D::render(bool only_init)
         wxGetApp().plater()->get_dailytips()->render(cnv_size.get_width(), cnv_size.get_height());
     }
 
+    _render_fade_in();
     wxGetApp().imgui()->render();
 
     if (m_assembly_steps) {
@@ -9112,6 +9114,38 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
     };
 
     _append_to_frame_callback(gpu_picking_callback);
+}
+
+void GLCanvas3D::start_fade_in()
+{
+    if (!Transition::enabled())
+        return;
+    m_fade_in = FadeIn::Requested;
+    m_dirty   = true;
+}
+
+void GLCanvas3D::_render_fade_in()
+{
+    if (m_fade_in == FadeIn::None)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    // Count from the first frame, which may take a while to prepare.
+    if (m_fade_in == FadeIn::Requested) {
+        m_fade_in       = FadeIn::Running;
+        m_fade_in_start = now;
+    }
+    const double t = std::chrono::duration<double, std::milli>(now - m_fade_in_start).count() / Transition::PageMs;
+    if (t >= 1.) {
+        m_fade_in = FadeIn::None;
+        return;
+    }
+    const float *bg    = m_is_dark ? DEFAULT_BG_LIGHT_COLOR_DARK : DEFAULT_BG_LIGHT_COLOR;
+    const float  alpha = static_cast<float>(1. - Transition::ease_out(t));
+    ImGui::GetForegroundDrawList()->AddRectFilled({0.f, 0.f}, ImGui::GetIO().DisplaySize,
+                                                  ImGui::ColorConvertFloat4ToU32({bg[0], bg[1], bg[2], alpha}));
+    m_dirty = true;
+    request_extra_frame();
+    wxWakeUpIdle();
 }
 
 void GLCanvas3D::_render_background() const

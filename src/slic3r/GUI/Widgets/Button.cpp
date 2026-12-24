@@ -283,7 +283,7 @@ void Button::render(wxDC& dc)
                 text = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, size.x - pt.x);
             pt.y += (rcContent.height - textSize.y) / 2;
         }
-        dc.SetTextForeground(text_color.colorForStates(states));
+        dc.SetTextForeground(shown_text_color(this, text_color.colorForStates(states)));
         dc.DrawText(text, pt);
     }
 }
@@ -294,7 +294,7 @@ void Button::renderWhiteCorners(wxDC& dc)
     int r = static_cast<int>(radius);
     wxColor parent_bg_color = StaticBox::GetParentBackgroundColor(GetParent());
     int states = state_handler.states();
-    wxColor bg_color = background_color.colorForStates(states);
+    wxColor bg_color = shown_background_color(this, background_color.colorForStates(states));
 
     auto drawWhiteCorners = [&](wxDC &dc) {
         dc.SetPen(*wxTRANSPARENT_PEN);

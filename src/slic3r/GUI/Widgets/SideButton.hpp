@@ -6,6 +6,7 @@
 #include <wx/combo.h>
 #include "../wxExtensions.hpp"
 #include "StateHandler.hpp"
+#include "Transition.hpp"
 
 
 class SideButton : public wxWindow
@@ -68,6 +69,7 @@ private:
     StateColor      text_color;
     StateColor      border_color;
     StateColor      background_color;
+    Transition::Colour shown_border_color, shown_text_color, shown_background_color;
     wxColour        bottom_color;
 
     bool pressedDown = false;

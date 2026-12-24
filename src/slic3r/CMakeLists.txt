@@ -49,6 +49,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/ScrolledWindow.cpp
     GUI/Widgets/ScrolledWindow.hpp
     GUI/Widgets/StaticBox.cpp
+    GUI/Widgets/Transition.cpp
+    GUI/Widgets/Transition.hpp
     GUI/Widgets/StaticBox.hpp
     GUI/Widgets/StaticGroup.cpp
     GUI/Widgets/StaticGroup.hpp
